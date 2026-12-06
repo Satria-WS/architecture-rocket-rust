@@ -23,6 +23,8 @@ This is a Rocket 0.5 REST API using SQLx with SQLite.
 
 Tests use Rocket's asynchronous local client and an in-memory SQLite database. The test target can run without a configured external database.
 
+Specific integration test names are `register_login_and_protected_profile_work` and `validation_and_auth_errors_use_json_responses`; use `cargo test <test_name>` to run only one.
+
 ## Runtime and configuration
 
 Copy `.env.example` to `.env`. Runtime configuration requires:
@@ -52,6 +54,14 @@ The intended feature flow is:
 - `src/common/` holds `AppError`, the shared `Result<T>` alias, JSON response envelopes, catchers, and utilities.
 - `src/config/` owns environment parsing and SQLite connection/migration setup.
 
+The main HTTP surfaces are mounted by `src/lib.rs`:
+
+- `GET /api/v1/health` is mounted from `common::health`.
+- `/api/v1/auth/register`, `/api/v1/auth/login`, and `/api/v1/auth/me` are mounted under `/api/v1/auth`.
+- `GET /users/user/<id>` is mounted under `/users`.
+
+At startup, `src/main.rs` calls `Config::from_env()`, creates the SQLx SQLite pool (which enables foreign keys and runs embedded migrations), builds Rocket state, and launches the server.
+
 ## Code conventions
 
 - The crate uses Rust edition 2024. Follow snake_case for files/functions and PascalCase for types.
@@ -64,3 +74,4 @@ The intended feature flow is:
 - Add SQLite migrations under `migrations/`; they are embedded and run at startup.
 - Auth access tokens use a one-hour expiry; keep password hashes out of public user models.
 - The architecture document is a roadmap; distinguish implemented code from future examples, and keep it consistent with SQLite rather than PostgreSQL.
+- Integration tests create their own one-connection in-memory pool and run `migrations/`; do not assume a local `.env` or database file is needed for tests.
