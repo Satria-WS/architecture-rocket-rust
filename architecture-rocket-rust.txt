@@ -1,0 +1,256 @@
+================================================================================
+PROJECT IMPLEMENTATION PLAN: [PROJECT_TITLE] (ROCKET EDITION)
+================================================================================
+
+1. PROJECT METADATA & OVERVIEW
+--------------------------------------------------------------------------------
+* Project Title   : [PROJECT_TITLE, e.g., Inventory & Order REST API]
+* Version / Date  : [v1.0.0 - YYYY-MM-DD]
+* Core Purpose    : [1-2 sentences explaining what business problem this API solves]
+* Target Roles    : [e.g., Guest, Authenticated User, Admin]
+* Architecture    : Rust REST API (Rocket 0.5) - Feature-Based + 3-Layer
+* Tech Stack      : Rust, Rocket 0.5 (JSON), SQLx (SQLite), Serde, Validator,
+                    JWT, Argon2
+
+
+2. DEPENDENCIES & INSTALLATION COMMANDS
+--------------------------------------------------------------------------------
+[Step 2.1] Create New Rust Binary Project
+  cargo new [project-folder-name]
+  cd [project-folder-name]
+
+[Step 2.2] Core Web Framework (Rocket 0.5 with built-in JSON)
+  cargo add rocket --features rocket/json
+
+[Step 2.3] Serialization, Database (SQLx) & Environment
+  cargo add serde --features serde/derive
+  cargo add serde_json
+  cargo add sqlx --features sqlx/runtime-tokio,sqlx/sqlite,sqlx/uuid,sqlx/chrono,sqlx/migrate
+  cargo add uuid --features uuid/v4,uuid/serde
+  cargo add chrono --features chrono/serde
+  cargo add dotenvy
+
+[Step 2.4] Validation, Error Handling & Logging
+  cargo add validator --features validator/derive
+  cargo add thiserror
+  cargo add tracing tracing-subscriber --features tracing-subscriber/env-filter
+
+[Step 2.5] Authentication & Security
+  cargo add jsonwebtoken
+  cargo add argon2
+
+[Step 2.6] Optional Swagger / OpenAPI Documentation for Rocket
+  # cargo add utoipa --features utoipa/rocket_extras,utoipa/uuid,utoipa/chrono
+  # cargo add utoipa-swagger-ui --features utoipa-swagger-ui/rocket
+
+[Step 2.7] Install SQLx CLI for Database Migrations
+  cargo install sqlx-cli --no-default-features --features sqlite
+
+
+3. DATABASE SCHEMA & CORE ENTITIES
+--------------------------------------------------------------------------------
+Define SQL migrations inside migrations/ (e.g., 0001_init_schema.sql):
+
+* Entity 1: users
+  - Fields: id (TEXT UUID, PK), name (TEXT), email (TEXT, UNIQUE), password_hash (TEXT),
+            role (TEXT, default 'user'), created_at (UTC timestamp TEXT), updated_at (UTC timestamp TEXT)
+
+* Entity 2: [ENTITY_NAME, e.g., products / tasks / orders]
+  - Fields: id (TEXT UUID, PK), user_id (TEXT UUID, FK -> users.id), [field_1], [field_2],
+            status (TEXT), created_at (UTC timestamp TEXT), updated_at (UTC timestamp TEXT)
+
+* Entity 3: [OPTIONAL_ENTITY, e.g., categories / order_items]
+  - Fields: id (TEXT UUID, PK), [foreign_key], [field_1], created_at (UTC timestamp TEXT)
+
+* Relationships:
+  - [e.g., One user has many entities (1:N via user_id)]
+  - [e.g., ON DELETE CASCADE or ON DELETE RESTRICT]
+
+
+4. DIRECTORY STRUCTURE (FEATURE-BASED LAYERED ARCHITECTURE)
+--------------------------------------------------------------------------------
+Strictly follow this layout. Keep Rocket route macros in `routes.rs`, HTTP-facing
+request handling in `handler.rs`, and business logic independent of Rocket.
+
+├── migrations/                         # Sequential SQL migration files
+│   └── 0001_create_tables.sql          # CREATE TABLE & INDEX definitions
+├── src/
+│   ├── main.rs                         # Entry point: loads .env, connects DB, launches Rocket
+│   │
+│   ├── config/                         # 1. INFRASTRUCTURE & SETTINGS
+│   │   ├── mod.rs                      # Exports config modules
+│   │   ├── env.rs                      # Reads & validates .env variables into Config struct
+│   │   └── db.rs                       # Creates & returns SQLx SqlitePool and applies migrations
+│   │
+│   ├── common/                         # 2. SHARED CONTRACTS & ROCKET RESPONDERS
+│   │   ├── mod.rs                      # Exports common modules
+│   │   ├── api_response.rs             # Standard JSON response wrapper (success, message, data)
+│   │   ├── errors.rs                   # Central AppError enum (implements Rocket Responder)
+│   │   ├── catchers.rs                 # Global JSON error catchers
+│   │   └── pagination.rs               # Reusable #[derive(FromForm)] pagination query struct
+│   │
+│   ├── middleware/                     # 3. ROCKET REQUEST GUARDS & FAIRINGS
+│   │   ├── mod.rs                      # Exports middleware modules
+│   │   ├── auth.rs                     # Implements FromRequest for AuthUser (Bearer JWT)
+│   │   └── cors.rs                     # Implements Rocket Fairing for CORS headers
+│   │
+│   └── features/                       # 4. DOMAIN LAYER (Grouped by business feature)
+│       ├── mod.rs                      # Registers all feature modules
+│       │
+│       ├── auth/                       # Authentication feature
+│       │   ├── mod.rs
+│       │   ├── dto.rs                  # RegisterRequest, LoginRequest, AuthResponse
+│       │   ├── repository.rs           # SQL queries: find_user_by_email, insert_user
+│       │   ├── service.rs              # Password hashing (Argon2) & JWT generation
+│       │   ├── handler.rs              # Rocket handlers: #[post("/register")], #[post("/login")]
+│       │   └── routes.rs               # Exports `pub fn routes() -> Vec<rocket::Route>`
+│       │
+│       ├── [feature_1]/                # e.g., products, tasks, bookings
+│       │   ├── mod.rs
+│       │   ├── model.rs                # DB struct (FromRow) + Request/Response DTOs
+│       │   ├── repository.rs           # Pure SQLx queries (SELECT, INSERT, UPDATE, DELETE)
+│       │   ├── service.rs              # Business rules & ownership verification
+│       │   ├── handler.rs              # Rocket handlers (#[get], #[post], #[put], #[delete])
+│       │   └── routes.rs               # Exports `pub fn routes() -> Vec<rocket::Route>`
+│       │
+│       └── [feature_2]/                # Repeat identical 6-file structure
+│           ├── mod.rs
+│           ├── model.rs
+│           ├── repository.rs
+│           ├── service.rs
+│           ├── handler.rs
+│           └── routes.rs
+│
+├── tests/                              # Integration tests using `rocket::local::asynchronous::Client`
+│   └── auth_api.rs
+├── Rocket.toml                         # Optional Rocket profile overrides
+├── Cargo.toml                          # Rust dependencies & project metadata
+├── .env                                # Local secrets (DATABASE_URL, JWT_SECRET, ROCKET_PORT)
+└── .env.example                        # Safe template of required environment variables
+
+
+5. FEATURE SPECIFICATIONS (ENDPOINTS, SERVICES & REPOSITORIES)
+--------------------------------------------------------------------------------
+[Feature 1: FEATURE_NAME, e.g., Products]
+  * Routes (src/features/[feature_1]/routes.rs):
+    - Exports `routes![handler::get_all, handler::get_by_id, handler::create, ...]`
+    - Mounted in `main.rs` under `/api/v1/[items]`:
+      * GET    /api/v1/[items]?<pagination..>  -> handler::get_all
+      * GET    /api/v1/[items]/<id>            -> handler::get_by_id
+      * POST   /api/v1/[items]                 -> handler::create (Protected via `AuthUser`)
+      * PUT    /api/v1/[items]/<id>            -> handler::update (Protected via `AuthUser`)
+      * DELETE /api/v1/[items]/<id>            -> handler::delete (Protected via `AuthUser`)
+
+  * Handler Layer (handler.rs):
+    - Extracts `&State<SqlitePool>`, `Json<Dto>`, and `AuthUser` guard.
+    - Runs `payload.validate()?` before calling `service.rs`.
+    - Returns `(Status, Json<ApiResponse<T>>)` or `Result<Json<ApiResponse<T>>, AppError>`.
+
+  * Service Layer (service.rs):
+    - Receives `pool: &SqlitePool`, plain DTOs, and `user_id: String`.
+    - Enforces business rules and ownership verification.
+    - Contains ZERO imports from `rocket::*`.
+
+  * Repository Layer (repository.rs):
+    - Contains ONLY `sqlx::query_as` / `sqlx::query` database operations.
+    - Contains ZERO HTTP logic, status codes, or business rules.
+
+[Feature 2: FEATURE_NAME]
+  * Routes (src/features/[feature_2]/routes.rs):
+    - [HTTP_METHOD] /api/v1/[endpoint]  -> handler::[function_name]
+  * Service & Repository:
+    - [Brief description of business rules and SQL operations]
+
+
+6. STRICT CODING RULES & AI AGENT GUARDRAILS
+--------------------------------------------------------------------------------
+[Rule 1] Rust Naming Conventions
+  - Use snake_case for ALL files, folders, functions, variables, and SQL columns.
+  - Use PascalCase for Structs, Enums, and Traits.
+  - Use SCREAMING_SNAKE_CASE for constants and static keys.
+
+[Rule 2] Strict Unidirectional Layer Flow (Framework Isolation)
+  - main.rs       -> loads environment config before Rocket starts, initializes the
+                     SQLite pool, and launches the app; app assembly mounts routes
+                     and registers `catchers::catchers()`.
+  - handler.rs    -> calls service.rs ONLY (NEVER call repository.rs directly).
+  - service.rs    -> calls repository.rs ONLY (NEVER import `rocket::*` types).
+  - repository.rs -> interacts with SQLx `&SqlitePool` ONLY.
+  - Cross-feature calls MUST go through `service.rs`, NEVER directly to another
+    feature's `repository.rs`.
+
+[Rule 3] Zero `.unwrap()` or `.expect()` in Application Code
+  - NEVER use `.unwrap()` or `.expect()` inside handlers, services, repositories,
+    fairings, or request guards.
+  - Always propagate errors cleanly using the `?` operator into `Result<T, AppError>`.
+  - `.expect()` is ONLY allowed during initial startup in `main.rs` or `config/env.rs`.
+
+[Rule 4] Standardized JSON Response & Global Catchers (src/common/)
+  Every endpoint and error MUST return a consistent JSON envelope:
+
+    // Success Response (src/common/api_response.rs)
+    {
+      "success": true,
+      "message": "Data retrieved successfully",
+      "data": { ... }
+    }
+
+    // Error Response (src/common/errors.rs & src/common/catchers.rs)
+    {
+      "success": false,
+      "message": "Validation failed"
+    }
+    * CRITICAL: Register global Rocket catchers (`#[catch(400)]`, `#[catch(404)]`,
+      `#[catch(422)]`, `#[catch(500)]`) in `src/common/catchers.rs` so malformed
+      JSON, validation failures, or missing routes always return JSON instead of
+      Rocket's default HTML error page.
+
+[Rule 5] Security, Validation & Data Isolation
+  - Validate 100% of incoming JSON payloads using `#[derive(Validate)]` and call
+    `payload.validate()?` in handlers.
+  - Always use parameterized SQLx queries (`?`, `?1`, etc.) — NEVER use `format!()` for SQL.
+  - Protect private endpoints by adding `auth: AuthUser` to the handler signature
+    and scoping queries by `auth.id` (`WHERE id = ?1 AND user_id = ?2`).
+  - Never return `password_hash` in any JSON response DTO.
+
+
+7. STEP-BY-STEP EXECUTION PLANNING (ROADMAP)
+--------------------------------------------------------------------------------
+[PHASE 1] Project Setup & Rocket Core Plumbing
+  [x] Initialize Cargo project and install dependencies from Section 2.
+  [x] Configure `.env.example` with SQLite and the required runtime variables.
+  [ ] Update the ignored local `.env` `DATABASE_URL` from PostgreSQL to
+      `sqlite://architecture-rocket-rust.db?mode=rwc`.
+  [x] Load environment config before building Rocket and apply configured address/port.
+  [x] Implement src/config/env.rs and SQLite pool/migrations in src/config/db.rs.
+  [x] Implement src/common/api_response.rs, AppError (`Responder`) in errors.rs,
+      and JSON error catchers in src/common/catchers.rs.
+  [x] Create and apply the initial SQLite users migration at startup.
+  [x] Add `#[get("/api/v1/health")]` and verify the API through integration tests.
+
+[PHASE 2] Authentication & Rocket Request Guard
+  [x] Build SQLite-backed register, login, and current-user routes in src/features/auth/.
+  [x] Implement password hashing with Argon2 and token signing with `jsonwebtoken`.
+  [x] Implement `FromRequest` for `AuthUser` in src/middleware/auth.rs.
+  [x] Test `/api/v1/auth/register`, `/api/v1/auth/login`, and `/api/v1/auth/me`.
+
+[PHASE 3] Core Feature Development (Repeat per Feature)
+  Implemented scope: read-only `GET /users/user/<id>` lookup. It returns only the
+  user's ID and name; invalid UUIDs return 400 and absent users return 404. This
+  lookup remains public, consistent with the existing route and roadmap GET examples.
+  [x] Step 3.1: Define the user response/database model; this bodyless GET needs no request DTO.
+  [x] Step 3.2: Query the user by ID with a parameterized SQLite query in `repository.rs`.
+  [x] Step 3.3: Validate UUID syntax and map missing users to not found in `service.rs`.
+  [x] Step 3.4: Implement the route handler in `handler.rs`.
+  [x] Step 3.5: Export and mount the users route in `routes.rs` and `src/lib.rs`.
+
+[PHASE 4] Verification, Automated Client Testing & Audit
+  [x] Write auth integration tests in `tests/` using `rocket::local::asynchronous::Client`.
+  [x] Audit codebase to ensure zero `.unwrap()` or `.expect()` calls exist inside `src/features/`
+      and zero `rocket::*` imports leak into `service.rs` or `repository.rs`.
+  [x] Run `cargo clippy --all-targets --all-features` and `cargo test`; both pass
+      with no warnings.
+================================================================================
+```eof
+
+File `rocket_architecture_review_and_template.txt` telah diperbarui agar hanya memuat **Project Implementation Plan (Rocket Edition)** dengan poin-poin koreksi (seperti `catchers.rs` untuk JSON error, `ROCKET_PORT`, dan `dotenvy` sebelum `rocket::build()`) yang sudah menyatu langsung di dalam struktur aturan dan langkah eksekusi.
